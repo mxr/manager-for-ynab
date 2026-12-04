@@ -14,7 +14,7 @@ This repo is a single CLI for YNAB-focused tools.
 - `pending-transaction`: move pending transactions to today
 - `sankey`: draw a Sankey diagram for reconciled spending
 - `zero-out`: set a category's planned amount to zero across a month range
-- `delete-payees`: delete one or more payees using YNAB's undocumented internal sync API
+- `delete-payees`: delete one or more payees
 
 Tool-specific docs:
 
