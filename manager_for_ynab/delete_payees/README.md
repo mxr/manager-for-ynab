@@ -49,3 +49,15 @@ Delete for real:
 ```console
 $ manager-for-ynab delete-payees --for-real
 ```
+
+Suppress output:
+
+```console
+$ manager-for-ynab delete-payees --quiet
+```
+
+## Library Usage
+
+`delete_payees(...)` returns a `DeletePayeesResult` with the resolved `plan_id` and a list of `Payee` entries (`id`,
+`name`, `deleted`). In dry-run mode every payee has `deleted=False`. With `for_real=True`, a payee the API failed to
+delete stays `deleted=False` and the rest are still attempted.
