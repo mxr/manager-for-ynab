@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import argparse
 import sys
+from dataclasses import dataclass
+from dataclasses import replace
 from importlib.resources import files
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -75,7 +77,21 @@ def build_parser() -> argparse.ArgumentParser:
         default=True,
         help="Refresh the SQLite DB before using it.",
     )
+    parser.add_argument("--quiet", action="store_true", help="Suppress output.")
     return parser
+
+
+@dataclass(frozen=True)
+class Payee:
+    id: str
+    name: str
+    deleted: bool = False
+
+
+@dataclass(frozen=True)
+class DeletePayeesResult:
+    plan_id: str
+    payees: list[Payee]
 
 
 async def _resolve_plan_id(con: aiosqlite.Connection, plan_id: str | None) -> str:
@@ -139,69 +155,95 @@ async def delete_payees(
     full_refresh: bool,
     should_sync: bool = True,
     token_override: str | None,
-) -> int:
+    quiet: bool = False,
+) -> DeletePayeesResult:
     token = resolve_token(token_override)
 
     if should_sync:
-        print("** Refreshing SQLite DB **")
-        await sync(token, db, full_refresh)
-        print("** Done **")
+        _print("** Refreshing SQLite DB **", quiet=quiet)
+        await sync(token, db, full_refresh, quiet=quiet)
+        _print("** Done **", quiet=quiet)
 
-    try:
-        async with aiosqlite.connect(db) as con:
-            con.row_factory = aiosqlite.Row
-            resolved_plan_id = await _resolve_plan_id(con, plan_id)
-            resolved_payees = (
-                await _resolve_payees(con, resolved_plan_id, payee_ids)
-                if payee_ids
-                else await _find_unused_payees(con, resolved_plan_id)
-            )
-    except RuntimeError as err:
-        print(err)
-        return 1
+    async with aiosqlite.connect(db) as con:
+        con.row_factory = aiosqlite.Row
+        resolved_plan_id = await _resolve_plan_id(con, plan_id)
+        resolved_payees = (
+            await _resolve_payees(con, resolved_plan_id, payee_ids)
+            if payee_ids
+            else await _find_unused_payees(con, resolved_plan_id)
+        )
+    payees = [Payee(id=payee_id, name=name) for payee_id, name in resolved_payees]
 
-    if not resolved_payees:
-        print(f"No unused payees found in plan {resolved_plan_id}.")
-        return 0
+    if not payees:
+        _print(f"No unused payees found in plan {resolved_plan_id}.", quiet=quiet)
+        return DeletePayeesResult(plan_id=resolved_plan_id, payees=payees)
 
-    print(f"Plan: {resolved_plan_id}")
-    table = Table(title="Payees To Delete")
-    table.add_column("ID")
-    table.add_column("Payee")
-    for payee_id, payee_name in resolved_payees:
-        table.add_row(payee_id, payee_name)
-    rich.print(table)
+    _print(f"Plan: {resolved_plan_id}", quiet=quiet)
+    _print_payees(payees, quiet=quiet)
 
     if not for_real:
-        print("Use --for-real to actually delete the payees.")
-        return 0
+        return DeletePayeesResult(plan_id=resolved_plan_id, payees=payees)
 
     async with ApiClient(Configuration(access_token=token)) as api_client:
         payees_api = PayeesApi(api_client)
-        for payee_id, payee_name in resolved_payees:
+        for i, payee in enumerate(payees):
             try:
-                await payees_api.delete_payee(resolved_plan_id, payee_id)
+                await payees_api.delete_payee(resolved_plan_id, payee.id)
             except ApiException as err:
-                print(f"Failed to delete payee {payee_name!r}: {err}", file=sys.stderr)
-                return 1
-            print(f"Deleted payee {payee_name!r}.")
+                if not quiet:
+                    print(
+                        f"Failed to delete payee {payee.name!r}: {err}",
+                        file=sys.stderr,
+                    )
+                continue
+            payees[i] = replace(payee, deleted=True)
+            _print(f"Deleted payee {payee.name!r}.", quiet=quiet)
 
-    return 0
+    return DeletePayeesResult(plan_id=resolved_plan_id, payees=payees)
+
+
+def _print(message: str, *, quiet: bool) -> None:
+    if not quiet:
+        print(message)
+
+
+def _print_payees(payees: list[Payee], *, quiet: bool) -> None:
+    if quiet:
+        return
+
+    table = Table(title="Payees To Delete")
+    table.add_column("ID")
+    table.add_column("Payee")
+    for payee in payees:
+        table.add_row(payee.id, payee.name)
+    rich.print(table)
 
 
 async def run(
     argv: Sequence[str] | None = None, *, token_override: str | None = None
 ) -> int:
     args = build_parser().parse_args(argv)
-    return await delete_payees(
-        plan_id=args.plan_id,
-        payee_ids=args.payee_ids,
-        for_real=args.for_real,
-        db=args.sqlite_export_for_ynab_db,
-        full_refresh=args.sqlite_export_for_ynab_full_refresh,
-        should_sync=args.sync,
-        token_override=token_override,
-    )
+    try:
+        result = await delete_payees(
+            plan_id=args.plan_id,
+            payee_ids=args.payee_ids,
+            for_real=args.for_real,
+            db=args.sqlite_export_for_ynab_db,
+            full_refresh=args.sqlite_export_for_ynab_full_refresh,
+            should_sync=args.sync,
+            token_override=token_override,
+            quiet=args.quiet,
+        )
+    except RuntimeError as err:
+        print(err)
+        return 1
+
+    if not args.for_real:
+        if result.payees:
+            _print("Use --for-real to actually delete the payees.", quiet=args.quiet)
+        return 0
+
+    return int(not all(payee.deleted for payee in result.payees))
 
 
-__all__ = ["build_parser", "delete_payees", "run"]
+__all__ = ["DeletePayeesResult", "Payee", "build_parser", "delete_payees", "run"]
