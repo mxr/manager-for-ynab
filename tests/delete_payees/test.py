@@ -115,6 +115,16 @@ async def test_find_unused_payees_excludes_transfer_payees(db_path):
     assert found == [(EMPLOYER_PAYEE_ID, "Employer")]
 
 
+@pytest.mark.seed("seed-transactions.sql", "seed-matched-transactions.sql")
+@pytest.mark.asyncio
+async def test_find_unused_payees_ignores_imports_matched_to_approved(db_path):
+    async with aiosqlite.connect(db_path) as con:
+        con.row_factory = aiosqlite.Row
+        found = await _find_unused_payees(con, PLAN_ID)
+
+    assert found == [("hidden-import-payee", "Hidden Import")]
+
+
 @patch("manager_for_ynab.delete_payees.sync", new_callable=AsyncMock)
 @pytest.mark.asyncio
 async def test_delete_payees_dry_run_only_previews(sync_mock, db_path, capsys):
