@@ -7,8 +7,9 @@ payee-delete API.
 
 With no args, it outputs the unused payees as a table (ID and name). "Unused" means payees that aren't referenced by any
 transaction, subtransaction, scheduled transaction, or scheduled subtransaction, but excludes transfer payees and
-balance-adjustment payees. Alternatively you can select specific payees with `--payee-ids`. If you pass `--for-real` it
-will delete the payees instead of just printing.
+balance-adjustment payees. Unapproved imports that are matched to an approved transaction don't count as references,
+since YNAB doesn't show them. Alternatively you can select specific payees with `--payee-ids`. If you pass `--for-real`
+it will delete the payees instead of just printing.
 
 ## Auth
 

@@ -52,7 +52,8 @@ def build_parser() -> argparse.ArgumentParser:
             "unused payee IDs in the plan: payees not referenced by any "
             "transaction, subtransaction, scheduled transaction, or scheduled "
             "subtransaction, excluding transfer payees and balance-adjustment "
-            "payees."
+            "payees. Unapproved imports matched to an approved transaction don't "
+            "count as references."
         ),
     )
     parser.add_argument(
