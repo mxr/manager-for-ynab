@@ -343,8 +343,8 @@ def test_parse_date_accepts_today():
 @pytest.mark.parametrize(
     ("quiet", "expected_output"),
     [
-        pytest.param(False, "Dry run, not creating transaction:", id="verbose"),
-        pytest.param(True, "", id="quiet"),
+        pytest.param(False, ["Dry run, not creating transaction:"], id="verbose"),
+        pytest.param(True, [], id="quiet"),
     ],
 )
 @patch("manager_for_ynab.add_transaction.TransactionsApi")
@@ -372,10 +372,7 @@ async def test_move_funds_dry_run(
 
     out, err = capsys.readouterr()
     assert ret == 0
-    if quiet:
-        assert out == expected_output
-    else:
-        assert expected_output in out
+    assert out.splitlines()[:1] == expected_output
     assert err == ""
     configuration_cls.assert_not_called()
     api_client_cls.assert_not_called()
@@ -604,10 +601,15 @@ async def test_move_funds_reports_returned_budget_delta(
 
 
 @pytest.mark.parametrize(
-    ("fund", "expect_funded"),
+    ("fund", "await_count", "expected"),
     [
-        pytest.param(True, True, id="fund"),
-        pytest.param(False, False, id="no-fund"),
+        pytest.param(
+            True,
+            1,
+            ["Funded 'Dining Out' from 'Ready to Assign' by 5.00 USD"],
+            id="fund",
+        ),
+        pytest.param(False, 0, [], id="no-fund"),
     ],
 )
 @patch("manager_for_ynab.add_transaction._fund_category", new_callable=AsyncMock)
@@ -621,7 +623,8 @@ async def test_move_funds_funds_category_from_ready_to_assign(
     transactions_api_cls,
     fund_category_mock,
     fund,
-    expect_funded,
+    await_count,
+    expected,
     resolved_dining_transaction,
     tmp_path,
     capsys,
@@ -648,12 +651,8 @@ async def test_move_funds_funds_category_from_ready_to_assign(
     assert err == ""
     transactions_api_cls.return_value.create_transaction.assert_called_once()
     assert "Created transaction:" in out
-    if expect_funded:
-        fund_category_mock.assert_awaited_once()
-        assert "Funded 'Dining Out' from 'Ready to Assign' by 5.00 USD" in out
-    else:
-        fund_category_mock.assert_not_awaited()
-        assert "Funded" not in out
+    assert fund_category_mock.await_count == await_count
+    assert [line for line in out.splitlines() if "Funded" in line] == expected
 
 
 @pytest.mark.asyncio
