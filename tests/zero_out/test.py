@@ -275,7 +275,7 @@ async def test_get_category_id_wraps_api_exception(categories_api):
         pytest.param(None, ("2025-02", None), id="success"),
         pytest.param(
             ApiException(status=400, reason="bad request"),
-            ("2025-02", "error"),
+            ("2025-02", "(400)\nReason: bad request\n"),
             id="api-error",
         ),
     ],
@@ -284,21 +284,15 @@ async def test_get_category_id_wraps_api_exception(categories_api):
 async def test_update_month_category(categories_api, update_error, expected):
     categories_api.update_month_category.side_effect = update_error
 
-    month_str, error = await _update_month_category(
-        categories_api, "plan-1", "cat-1", 2025, 2
-    )
+    ret = await _update_month_category(categories_api, "plan-1", "cat-1", 2025, 2)
 
-    assert month_str == expected[0]
-    if expected[1] is None:
-        assert error is None
-        categories_api.update_month_category.assert_called_once_with(
-            plan_id="plan-1",
-            month=datetime.date(2025, 2, 1),
-            category_id="cat-1",
-            data=ANY,
-        )
-    else:
-        assert error is not None
+    assert ret == expected
+    categories_api.update_month_category.assert_called_once_with(
+        plan_id="plan-1",
+        month=datetime.date(2025, 2, 1),
+        category_id="cat-1",
+        data=ANY,
+    )
 
 
 @pytest.mark.asyncio
