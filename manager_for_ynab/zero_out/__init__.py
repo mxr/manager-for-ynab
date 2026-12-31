@@ -28,6 +28,29 @@ if TYPE_CHECKING:
 _PACKAGE = "manager-for-ynab zero-out"
 
 
+def parse_year_month(raw: str) -> tuple[int, int]:
+    year, month = tuple(map(int, raw.split("-")))
+    if month < 1 or month > 12:
+        raise argparse.ArgumentTypeError(f"Invalid month in {raw!r}. Expected YYYY-MM.")
+    return year, month
+
+
+async def run(
+    argv: Sequence[str] | None = None, *, token_override: str | None = None
+) -> int:
+    args = build_parser().parse_args(argv)
+
+    return await zero_out(
+        plan_id=args.plan_id,
+        category_group=args.category_group,
+        category_name=args.category_name,
+        start=args.start,
+        end=args.end,
+        for_real=args.for_real,
+        token_override=token_override,
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=_PACKAGE,
@@ -68,11 +91,68 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def parse_year_month(raw: str) -> tuple[int, int]:
-    year, month = tuple(map(int, raw.split("-")))
-    if month < 1 or month > 12:
-        raise argparse.ArgumentTypeError(f"Invalid month in {raw!r}. Expected YYYY-MM.")
-    return year, month
+async def zero_out(
+    *,
+    plan_id: str | None,
+    category_group: str | None,
+    category_name: str,
+    start: tuple[int, int],
+    end: tuple[int, int] | None,
+    for_real: bool,
+    token_override: str | None,
+) -> int:
+    token = resolve_token(token_override)
+
+    configuration = Configuration(access_token=token)
+    async with ApiClient(configuration) as api_client:
+        plans_api = PlansApi(api_client)
+        categories_api = CategoriesApi(api_client)
+
+        try:
+            resolved_plan_id, plan_name = await _get_plan(plans_api, plan_id)
+            (
+                resolved_category_id,
+                resolved_category_name,
+                resolved_category_group,
+            ) = await _get_category_id(
+                categories_api, resolved_plan_id, category_group, category_name
+            )
+        except RuntimeError as e:
+            print(e)
+            return 1
+
+        print(
+            f"Targeting {resolved_category_group} - {resolved_category_name} from plan {plan_name}"
+        )
+
+        start_year, start_month = start
+        if end:
+            end_year, end_month = end
+        else:
+            today = datetime.datetime.now().astimezone().date()
+            end_year, end_month = today.year, today.month
+
+        months = tuple(month_range(start_year, start_month, end_year, end_month))
+        month_labels = format_months(months)
+        if not month_labels:
+            print("No months selected.")
+            return 0
+
+        print("Months to update:", ", ".join(month_labels))
+        if not for_real:
+            print("Use --for-real to actually update categories.")
+            return 0
+
+        await _run_updates(
+            categories_api, resolved_plan_id, resolved_category_id, months
+        )
+
+    print("Done.")
+    return 0
+
+
+def format_months(months: tuple[tuple[int, int], ...]) -> list[str]:
+    return [f"{year}-{month:02d}" for year, month in months]
 
 
 def month_range(
@@ -87,12 +167,34 @@ def month_range(
     )
 
 
-def format_months(months: tuple[tuple[int, int], ...]) -> list[str]:
-    return [f"{year}-{month:02d}" for year, month in months]
+async def _run_updates(
+    categories_api: CategoriesApi,
+    plan_id: str,
+    category_id: str,
+    months: tuple[tuple[int, int], ...],
+) -> None:
+    semaphore = asyncio.Semaphore(5)
 
+    with Progress(disable=not sys.stderr.isatty()) as progress:
+        task_id = progress.add_task(
+            f"Updating {len(months)} month(s)", total=len(months)
+        )
 
-def _regex_search(value: str, pattern: str) -> bool:
-    return re.search(pattern, value, flags=re.IGNORECASE) is not None
+        async def update_month(year: int, month: int) -> tuple[str, str | None]:
+            async with semaphore:
+                result = await _update_month_category(
+                    categories_api, plan_id, category_id, year, month
+                )
+            progress.advance(task_id)
+            return result
+
+        results = await asyncio.gather(
+            *(update_month(year, month) for year, month in months)
+        )
+
+    for month_str, err in results:
+        if err is not None:
+            print(f"Failed to update month {month_str}: {err}")
 
 
 async def _update_month_category(
@@ -182,110 +284,8 @@ async def _get_category_id(
     return str(category.id), category.name, group.name
 
 
-async def _run_updates(
-    categories_api: CategoriesApi,
-    plan_id: str,
-    category_id: str,
-    months: tuple[tuple[int, int], ...],
-) -> None:
-    semaphore = asyncio.Semaphore(5)
-
-    with Progress(disable=not sys.stderr.isatty()) as progress:
-        task_id = progress.add_task(
-            f"Updating {len(months)} month(s)", total=len(months)
-        )
-
-        async def update_month(year: int, month: int) -> tuple[str, str | None]:
-            async with semaphore:
-                result = await _update_month_category(
-                    categories_api, plan_id, category_id, year, month
-                )
-            progress.advance(task_id)
-            return result
-
-        results = await asyncio.gather(
-            *(update_month(year, month) for year, month in months)
-        )
-
-    for month_str, err in results:
-        if err is not None:
-            print(f"Failed to update month {month_str}: {err}")
-
-
-async def zero_out(
-    *,
-    plan_id: str | None,
-    category_group: str | None,
-    category_name: str,
-    start: tuple[int, int],
-    end: tuple[int, int] | None,
-    for_real: bool,
-    token_override: str | None,
-) -> int:
-    token = resolve_token(token_override)
-
-    configuration = Configuration(access_token=token)
-    async with ApiClient(configuration) as api_client:
-        plans_api = PlansApi(api_client)
-        categories_api = CategoriesApi(api_client)
-
-        try:
-            resolved_plan_id, plan_name = await _get_plan(plans_api, plan_id)
-            (
-                resolved_category_id,
-                resolved_category_name,
-                resolved_category_group,
-            ) = await _get_category_id(
-                categories_api, resolved_plan_id, category_group, category_name
-            )
-        except RuntimeError as e:
-            print(e)
-            return 1
-
-        print(
-            f"Targeting {resolved_category_group} - {resolved_category_name} from plan {plan_name}"
-        )
-
-        start_year, start_month = start
-        if end:
-            end_year, end_month = end
-        else:
-            today = datetime.datetime.now().astimezone().date()
-            end_year, end_month = today.year, today.month
-
-        months = tuple(month_range(start_year, start_month, end_year, end_month))
-        month_labels = format_months(months)
-        if not month_labels:
-            print("No months selected.")
-            return 0
-
-        print("Months to update:", ", ".join(month_labels))
-        if not for_real:
-            print("Use --for-real to actually update categories.")
-            return 0
-
-        await _run_updates(
-            categories_api, resolved_plan_id, resolved_category_id, months
-        )
-
-    print("Done.")
-    return 0
-
-
-async def run(
-    argv: Sequence[str] | None = None, *, token_override: str | None = None
-) -> int:
-    args = build_parser().parse_args(argv)
-
-    return await zero_out(
-        plan_id=args.plan_id,
-        category_group=args.category_group,
-        category_name=args.category_name,
-        start=args.start,
-        end=args.end,
-        for_real=args.for_real,
-        token_override=token_override,
-    )
+def _regex_search(value: str, pattern: str) -> bool:
+    return re.search(pattern, value, flags=re.IGNORECASE) is not None
 
 
 __all__ = ["run", "zero_out"]

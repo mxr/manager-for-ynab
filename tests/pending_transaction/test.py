@@ -161,22 +161,6 @@ async def test_pending_transaction_requires_token(db):
     assert "Must set YNAB access token" in str(excinfo.value)
 
 
-async def _expected_pending_transaction_result(
-    db: Path,
-    updated_count: int,
-    *,
-    skip_matched: bool = False,
-) -> PendingTransactionResult:
-    async with aiosqlite.connect(db) as con:
-        con.row_factory = aiosqlite.Row
-        txns_by_plan = await fetch_pending_transaction(con, skip_matched=skip_matched)
-
-    transactions = [txn for txns in txns_by_plan.values() for txn in txns]
-    return PendingTransactionResult(
-        transactions=transactions, updated_count=updated_count
-    )
-
-
 @patch(
     "manager_for_ynab.pending_transaction.TransactionsApi", unexpected_transactions_api
 )
@@ -270,6 +254,22 @@ async def test_pending_transaction_for_real_returns_updated_count(
     transactions_api.delete_transaction.assert_called_once_with("plan-1", "split")
     transactions_api.create_transaction.assert_called_once()
     assert result == await _expected_pending_transaction_result(db, 5)
+
+
+async def _expected_pending_transaction_result(
+    db: Path,
+    updated_count: int,
+    *,
+    skip_matched: bool = False,
+) -> PendingTransactionResult:
+    async with aiosqlite.connect(db) as con:
+        con.row_factory = aiosqlite.Row
+        txns_by_plan = await fetch_pending_transaction(con, skip_matched=skip_matched)
+
+    transactions = [txn for txns in txns_by_plan.values() for txn in txns]
+    return PendingTransactionResult(
+        transactions=transactions, updated_count=updated_count
+    )
 
 
 @patch(

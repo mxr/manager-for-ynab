@@ -56,16 +56,6 @@ _SEED_SQL = Path(__file__).with_name("seed.sql")
 _SEED_SHARED_PLANS_SQL = Path(__file__).with_name("seed-shared-plans.sql")
 
 
-async def _create_add_transaction_db(path: Path, *extra_paths: Path) -> None:
-    async with aiosqlite.connect(path) as con:
-        await execute_seed(con, _SEED_SQL, *extra_paths)
-
-
-async def _create_empty_db(path: Path) -> None:
-    async with aiosqlite.connect(path) as con:
-        await apply_ddl(con)
-
-
 @pytest.fixture
 def resolved_dining_transaction():
     return add_transaction_module.ResolvedTransaction(
@@ -1510,6 +1500,11 @@ async def test_matching_category_raises_when_no_rows(tmp_path):
             )
 
 
+async def _create_empty_db(path: Path) -> None:
+    async with aiosqlite.connect(path) as con:
+        await apply_ddl(con)
+
+
 @pytest.mark.asyncio
 async def test_matching_category_rejects_distant_match(tmp_path):
     db_path = tmp_path / "add-transaction.sqlite"
@@ -1578,6 +1573,11 @@ async def test_resolve_credit_card_payment_category_errors_for_missing_and_dupli
             match="Found 2 credit card payment categories for account 'Store Card'.",
         ):
             await _resolve_credit_card_payment_category(con, PLAN_ID, "Store Card")
+
+
+async def _create_add_transaction_db(path: Path, *extra_paths: Path) -> None:
+    async with aiosqlite.connect(path) as con:
+        await execute_seed(con, _SEED_SQL, *extra_paths)
 
 
 @pytest.mark.asyncio

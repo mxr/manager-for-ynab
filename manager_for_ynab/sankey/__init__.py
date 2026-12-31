@@ -187,6 +187,30 @@ class Theme(Enum):
     DARK = "dark"
 
 
+async def run(
+    argv: Sequence[str] | None = None, *, token_override: str | None = None
+) -> int:
+    args = build_parser().parse_args(argv)
+    raw_start = cast("date | None", args.start)
+    end = cast("date", args.end) or _today()
+    if raw_start and raw_start > end:
+        build_parser().error("--start must be before or equal to --end")
+
+    return await sankey(
+        db=args.sqlite_export_for_ynab_db,
+        full_refresh=args.sqlite_export_for_ynab_full_refresh,
+        should_sync=args.sync,
+        raw_start=raw_start,
+        end=end,
+        out=args.out,
+        output_format=args.format,
+        sort_by=args.sort_by,
+        quiet=args.quiet,
+        theme=args.theme,
+        token_override=token_override,
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=_PACKAGE,
@@ -252,30 +276,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Color theme to render the Sankey diagram in.",
     )
     return parser
-
-
-async def run(
-    argv: Sequence[str] | None = None, *, token_override: str | None = None
-) -> int:
-    args = build_parser().parse_args(argv)
-    raw_start = cast("date | None", args.start)
-    end = cast("date", args.end) or _today()
-    if raw_start and raw_start > end:
-        build_parser().error("--start must be before or equal to --end")
-
-    return await sankey(
-        db=args.sqlite_export_for_ynab_db,
-        full_refresh=args.sqlite_export_for_ynab_full_refresh,
-        should_sync=args.sync,
-        raw_start=raw_start,
-        end=end,
-        out=args.out,
-        output_format=args.format,
-        sort_by=args.sort_by,
-        quiet=args.quiet,
-        theme=args.theme,
-        token_override=token_override,
-    )
 
 
 async def sankey(
@@ -500,6 +500,22 @@ def build_sankey_data(rows: Sequence[SankeyRow], *, sort_by: SortBy) -> SankeyDa
     )
 
 
+def build_csv(data: SankeyData) -> str:
+    buf = io.StringIO()
+    writer = csv.DictWriter(
+        buf,
+        fieldnames=[field.name for field in fields(SankeyLink)],
+        lineterminator="\n",
+    )
+    writer.writeheader()
+    writer.writerows(asdict(link) for link in build_links(data))
+    return buf.getvalue()
+
+
+def build_json(data: SankeyData) -> str:
+    return f"{json.dumps([asdict(link) for link in build_links(data)], indent=2)}\n"
+
+
 def build_links(data: SankeyData) -> list[SankeyLink]:
     return [
         SankeyLink(
@@ -517,36 +533,6 @@ def build_links(data: SankeyData) -> list[SankeyLink]:
 
 def _node_type(key: str) -> str:
     return key.partition(":")[0]
-
-
-def build_csv(data: SankeyData) -> str:
-    buf = io.StringIO()
-    writer = csv.DictWriter(
-        buf,
-        fieldnames=[field.name for field in fields(SankeyLink)],
-        lineterminator="\n",
-    )
-    writer.writeheader()
-    writer.writerows(asdict(link) for link in build_links(data))
-    return buf.getvalue()
-
-
-def build_json(data: SankeyData) -> str:
-    return f"{json.dumps([asdict(link) for link in build_links(data)], indent=2)}\n"
-
-
-def _group_color(group_key: str, theme: Theme) -> str:
-    palette = _DARK_PALETTE if theme == Theme.DARK else _LIGHT_PALETTE
-    digest = hashlib.sha256(group_key.encode()).digest()
-    return palette[int.from_bytes(digest[:8]) % len(palette)]
-
-
-def _round_amount(amount: Decimal) -> str:
-    thousands = max(amount, _MIN_LABEL_AMOUNT) / 1000
-    rounded = thousands.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
-    if rounded >= 1:
-        rounded = thousands.quantize(Decimal(1), rounding=ROUND_HALF_UP)
-    return f"${rounded}k"
 
 
 def build_echarts_html(
@@ -628,6 +614,20 @@ def build_echarts_html(
             f"{_DARK_THEME_SCRIPT}\n</head>" if theme == Theme.DARK else "</head>",
         ),
     )
+
+
+def _round_amount(amount: Decimal) -> str:
+    thousands = max(amount, _MIN_LABEL_AMOUNT) / 1000
+    rounded = thousands.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    if rounded >= 1:
+        rounded = thousands.quantize(Decimal(1), rounding=ROUND_HALF_UP)
+    return f"${rounded}k"
+
+
+def _group_color(group_key: str, theme: Theme) -> str:
+    palette = _DARK_PALETTE if theme == Theme.DARK else _LIGHT_PALETTE
+    digest = hashlib.sha256(group_key.encode()).digest()
+    return palette[int.from_bytes(digest[:8]) % len(palette)]
 
 
 __all__ = [

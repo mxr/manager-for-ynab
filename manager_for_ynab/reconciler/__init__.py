@@ -119,6 +119,24 @@ class ReconcileCliRequest:
         return f"`--{arg_name.replace('_', '-')}`"
 
 
+async def run(
+    argv: Sequence[str] | None = None, *, token_override: str | None = None
+) -> int:
+    args = build_parser().parse_args(argv)
+    return await reconciler(
+        mode=args.mode,
+        account_like=args.account_like,
+        target=args.target,
+        account_target_pairs=args.account_target_pairs,
+        account_likes=args.account_likes,
+        for_real=args.for_real,
+        db=args.sqlite_export_for_ynab_db,
+        full_refresh=args.sqlite_export_for_ynab_full_refresh,
+        should_sync=args.sync,
+        token_override=token_override,
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog=_PACKAGE, description=_DESCRIPTION)
     parser.add_argument(
@@ -169,24 +187,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Refresh the SQLite DB before using it.",
     )
     return parser
-
-
-async def run(
-    argv: Sequence[str] | None = None, *, token_override: str | None = None
-) -> int:
-    args = build_parser().parse_args(argv)
-    return await reconciler(
-        mode=args.mode,
-        account_like=args.account_like,
-        target=args.target,
-        account_target_pairs=args.account_target_pairs,
-        account_likes=args.account_likes,
-        for_real=args.for_real,
-        db=args.sqlite_export_for_ynab_db,
-        full_refresh=args.sqlite_export_for_ynab_full_refresh,
-        should_sync=args.sync,
-        token_override=token_override,
-    )
 
 
 async def reconciler(
@@ -253,20 +253,6 @@ async def reconciler(
     return max(rets)
 
 
-def _parse_account_targets(account_target_pairs: list[str]) -> ReconcileTargetSet:
-    account_likes: list[str] = []
-    targets: list[Decimal] = []
-    for pair in account_target_pairs:
-        account_like, _, raw_target = pair.partition("=")
-        account_likes.append(_normalize_account_like(account_like))
-        targets.append(_parse_target(raw_target))
-    return ReconcileTargetSet(account_likes=account_likes, targets=targets)
-
-
-def _parse_target(target: str) -> Decimal:
-    return Decimal(re.sub("[,$]", "", target))
-
-
 async def _resolve_target_set(request: ReconcileCliRequest) -> ReconcileTargetSet:
     mode = request.mode
     if mode == "single":
@@ -303,6 +289,20 @@ async def _resolve_target_set(request: ReconcileCliRequest) -> ReconcileTargetSe
         ],
         targets=[_parse_target(target) for target in raw_targets],
     )
+
+
+def _parse_account_targets(account_target_pairs: list[str]) -> ReconcileTargetSet:
+    account_likes: list[str] = []
+    targets: list[Decimal] = []
+    for pair in account_target_pairs:
+        account_like, _, raw_target = pair.partition("=")
+        account_likes.append(_normalize_account_like(account_like))
+        targets.append(_parse_target(raw_target))
+    return ReconcileTargetSet(account_likes=account_likes, targets=targets)
+
+
+def _parse_target(target: str) -> Decimal:
+    return Decimal(re.sub("[,$]", "", target))
 
 
 async def _prompt_targets(target_count: int) -> list[str]:
