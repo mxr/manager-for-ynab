@@ -17,10 +17,6 @@ _DDL_SQL = (
 )
 
 
-async def apply_ddl(con: aiosqlite.Connection) -> None:
-    await con.executescript(_DDL_SQL)
-
-
 PLAN_ID_1 = str(uuid4())
 _TESTING = Path(__file__).parent
 _SEED_SQL = _TESTING / "seed.sql"
@@ -50,26 +46,6 @@ SEED_IDS: dict[str, Any] = {
 }
 
 
-def seed_sql(*extra_paths: Path) -> str:
-    return "\n".join(path.read_text() for path in (_SEED_SQL, *extra_paths))
-
-
-async def execute_seed(con: aiosqlite.Connection, *extra_paths: Path) -> None:
-    await apply_ddl(con)
-    for statement in seed_sql(*extra_paths).split(";"):
-        statement = statement.strip()
-        if statement:
-            await con.execute(statement, SEED_IDS)
-    await con.commit()
-
-
-def seed_paths(request: pytest.FixtureRequest, *default: Path) -> tuple[Path, ...]:
-    marker = request.node.get_closest_marker("seed")
-    if marker is None:
-        return default
-    return tuple(request.path.with_name(name) for name in marker.args)
-
-
 @pytest_asyncio.fixture()
 async def db(request, tmpdir):
     path = tmpdir / "db.sqlite"
@@ -82,6 +58,30 @@ async def db(request, tmpdir):
             ),
         )
     yield str(path)
+
+
+async def execute_seed(con: aiosqlite.Connection, *extra_paths: Path) -> None:
+    await apply_ddl(con)
+    for statement in seed_sql(*extra_paths).split(";"):
+        statement = statement.strip()
+        if statement:
+            await con.execute(statement, SEED_IDS)
+    await con.commit()
+
+
+async def apply_ddl(con: aiosqlite.Connection) -> None:
+    await con.executescript(_DDL_SQL)
+
+
+def seed_sql(*extra_paths: Path) -> str:
+    return "\n".join(path.read_text() for path in (_SEED_SQL, *extra_paths))
+
+
+def seed_paths(request: pytest.FixtureRequest, *default: Path) -> tuple[Path, ...]:
+    marker = request.node.get_closest_marker("seed")
+    if marker is None:
+        return default
+    return tuple(request.path.with_name(name) for name in marker.args)
 
 
 TOKEN = f"token-{uuid4()}"

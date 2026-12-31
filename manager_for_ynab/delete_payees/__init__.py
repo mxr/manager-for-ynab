@@ -31,6 +31,46 @@ _UNUSED_PAYEES_QUERY = (
 )
 
 
+@dataclass(frozen=True)
+class Payee:
+    id: str
+    name: str
+    deleted: bool = False
+
+
+@dataclass(frozen=True)
+class DeletePayeesResult:
+    plan_id: str
+    payees: list[Payee]
+
+
+async def run(
+    argv: Sequence[str] | None = None, *, token_override: str | None = None
+) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        result = await delete_payees(
+            plan_id=args.plan_id,
+            payee_ids=args.payee_ids,
+            for_real=args.for_real,
+            db=args.sqlite_export_for_ynab_db,
+            full_refresh=args.sqlite_export_for_ynab_full_refresh,
+            should_sync=args.sync,
+            token_override=token_override,
+            quiet=args.quiet,
+        )
+    except RuntimeError as err:
+        print(err)
+        return 1
+
+    if not args.for_real:
+        if result.payees:
+            _print("Use --for-real to actually delete the payees.", quiet=args.quiet)
+        return 0
+
+    return int(not all(payee.deleted for payee in result.payees))
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=_PACKAGE,
@@ -80,71 +120,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--quiet", action="store_true", help="Suppress output.")
     return parser
-
-
-@dataclass(frozen=True)
-class Payee:
-    id: str
-    name: str
-    deleted: bool = False
-
-
-@dataclass(frozen=True)
-class DeletePayeesResult:
-    plan_id: str
-    payees: list[Payee]
-
-
-async def _resolve_plan_id(con: aiosqlite.Connection, plan_id: str | None) -> str:
-    async with con.execute("SELECT id, name FROM plans") as cur:
-        rows = await cur.fetchall()
-    plans = {str(row["id"]): str(row["name"]) for row in rows}
-    if not plans:
-        raise RuntimeError("No plans found in this YNAB account.")
-
-    if plan_id is not None:
-        if plan_id not in plans:
-            raise RuntimeError(f"No plan found with id '{plan_id}'.")
-        return plan_id
-    if len(plans) == 1:
-        return next(iter(plans))
-
-    names = ", ".join(f"{name} ({id_})" for id_, name in plans.items())
-    raise RuntimeError(f"Found {len(plans)} plans - {names}. Specify --plan-id.")
-
-
-async def _resolve_payees(
-    con: aiosqlite.Connection, plan_id: str, payee_ids: Sequence[str]
-) -> list[tuple[str, str]]:
-    async with con.execute(
-        "SELECT id, name FROM payees WHERE plan_id = ? AND NOT deleted", (plan_id,)
-    ) as cur:
-        rows = await cur.fetchall()
-
-    names_by_id = {str(row["id"]): str(row["name"]) for row in rows}
-
-    resolved: list[tuple[str, str]] = []
-    missing: list[str] = []
-    for payee_id in payee_ids:
-        name = names_by_id.get(payee_id)
-        if name is None:
-            missing.append(payee_id)
-            continue
-        resolved.append((payee_id, name))
-
-    if missing:
-        raise RuntimeError(f"No payee found matching id(s): {', '.join(missing)}.")
-
-    return resolved
-
-
-async def _find_unused_payees(
-    con: aiosqlite.Connection, plan_id: str
-) -> list[tuple[str, str]]:
-    async with con.execute(_UNUSED_PAYEES_QUERY, {"plan_id": plan_id}) as cur:
-        rows = await cur.fetchall()
-
-    return [(str(row["payee_id"]), str(row["payee_name"])) for row in rows]
 
 
 async def delete_payees(
@@ -203,9 +178,56 @@ async def delete_payees(
     return DeletePayeesResult(plan_id=resolved_plan_id, payees=payees)
 
 
-def _print(message: str, *, quiet: bool) -> None:
-    if not quiet:
-        print(message)
+async def _resolve_plan_id(con: aiosqlite.Connection, plan_id: str | None) -> str:
+    async with con.execute("SELECT id, name FROM plans") as cur:
+        rows = await cur.fetchall()
+    plans = {str(row["id"]): str(row["name"]) for row in rows}
+    if not plans:
+        raise RuntimeError("No plans found in this YNAB account.")
+
+    if plan_id is not None:
+        if plan_id not in plans:
+            raise RuntimeError(f"No plan found with id '{plan_id}'.")
+        return plan_id
+    if len(plans) == 1:
+        return next(iter(plans))
+
+    names = ", ".join(f"{name} ({id_})" for id_, name in plans.items())
+    raise RuntimeError(f"Found {len(plans)} plans - {names}. Specify --plan-id.")
+
+
+async def _resolve_payees(
+    con: aiosqlite.Connection, plan_id: str, payee_ids: Sequence[str]
+) -> list[tuple[str, str]]:
+    async with con.execute(
+        "SELECT id, name FROM payees WHERE plan_id = ? AND NOT deleted", (plan_id,)
+    ) as cur:
+        rows = await cur.fetchall()
+
+    names_by_id = {str(row["id"]): str(row["name"]) for row in rows}
+
+    resolved: list[tuple[str, str]] = []
+    missing: list[str] = []
+    for payee_id in payee_ids:
+        name = names_by_id.get(payee_id)
+        if name is None:
+            missing.append(payee_id)
+            continue
+        resolved.append((payee_id, name))
+
+    if missing:
+        raise RuntimeError(f"No payee found matching id(s): {', '.join(missing)}.")
+
+    return resolved
+
+
+async def _find_unused_payees(
+    con: aiosqlite.Connection, plan_id: str
+) -> list[tuple[str, str]]:
+    async with con.execute(_UNUSED_PAYEES_QUERY, {"plan_id": plan_id}) as cur:
+        rows = await cur.fetchall()
+
+    return [(str(row["payee_id"]), str(row["payee_name"])) for row in rows]
 
 
 def _print_payees(payees: list[Payee], *, quiet: bool) -> None:
@@ -220,31 +242,9 @@ def _print_payees(payees: list[Payee], *, quiet: bool) -> None:
     rich.print(table)
 
 
-async def run(
-    argv: Sequence[str] | None = None, *, token_override: str | None = None
-) -> int:
-    args = build_parser().parse_args(argv)
-    try:
-        result = await delete_payees(
-            plan_id=args.plan_id,
-            payee_ids=args.payee_ids,
-            for_real=args.for_real,
-            db=args.sqlite_export_for_ynab_db,
-            full_refresh=args.sqlite_export_for_ynab_full_refresh,
-            should_sync=args.sync,
-            token_override=token_override,
-            quiet=args.quiet,
-        )
-    except RuntimeError as err:
-        print(err)
-        return 1
-
-    if not args.for_real:
-        if result.payees:
-            _print("Use --for-real to actually delete the payees.", quiet=args.quiet)
-        return 0
-
-    return int(not all(payee.deleted for payee in result.payees))
+def _print(message: str, *, quiet: bool) -> None:
+    if not quiet:
+        print(message)
 
 
 __all__ = ["DeletePayeesResult", "Payee", "build_parser", "delete_payees", "run"]

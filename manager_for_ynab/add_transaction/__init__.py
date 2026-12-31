@@ -81,6 +81,29 @@ class ResolvedTransaction:
     amount: Decimal
 
 
+async def run(
+    argv: Sequence[str] | None = None, *, token_override: str | None = None
+) -> int:
+    args = build_parser().parse_args(argv)
+    return await add_transaction(
+        plan_name=args.plan_name,
+        account_names=args.account_name,
+        payee_name=args.payee_name,
+        category_group_name=args.category_group,
+        category_name=args.category_name,
+        date=args.date,
+        cleared=args.cleared,
+        amount=args.amount,
+        fund=args.fund,
+        for_real=args.for_real,
+        quiet=args.quiet,
+        db=args.sqlite_export_for_ynab_db,
+        full_refresh=args.sqlite_export_for_ynab_full_refresh,
+        should_sync=args.sync,
+        token_override=token_override,
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=_PACKAGE,
@@ -170,39 +193,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Refresh the SQLite DB before using it.",
     )
     return parser
-
-
-def decimal(raw_decimal: str) -> Decimal:
-    return Decimal(raw_decimal.replace(",", ""))
-
-
-def parse_date(raw_date: str) -> datetime.date:
-    if raw_date == "today":
-        return datetime.datetime.now().astimezone().date()
-    return datetime.date.fromisoformat(raw_date)
-
-
-async def run(
-    argv: Sequence[str] | None = None, *, token_override: str | None = None
-) -> int:
-    args = build_parser().parse_args(argv)
-    return await add_transaction(
-        plan_name=args.plan_name,
-        account_names=args.account_name,
-        payee_name=args.payee_name,
-        category_group_name=args.category_group,
-        category_name=args.category_name,
-        date=args.date,
-        cleared=args.cleared,
-        amount=args.amount,
-        fund=args.fund,
-        for_real=args.for_real,
-        quiet=args.quiet,
-        db=args.sqlite_export_for_ynab_db,
-        full_refresh=args.sqlite_export_for_ynab_full_refresh,
-        should_sync=args.sync,
-        token_override=token_override,
-    )
 
 
 async def add_transaction(
@@ -1019,6 +1009,12 @@ async def date_prompt() -> datetime.date:
     )
 
 
+def parse_date(raw_date: str) -> datetime.date:
+    if raw_date == "today":
+        return datetime.datetime.now().astimezone().date()
+    return datetime.date.fromisoformat(raw_date)
+
+
 async def amount_prompt() -> Decimal:
     return decimal(
         await _prompt(
@@ -1026,6 +1022,10 @@ async def amount_prompt() -> Decimal:
             lambda text: bool(text.strip()),
         )
     )
+
+
+def decimal(raw_decimal: str) -> Decimal:
+    return Decimal(raw_decimal.replace(",", ""))
 
 
 async def confirm(message: str) -> bool:

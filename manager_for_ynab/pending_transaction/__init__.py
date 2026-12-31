@@ -206,10 +206,6 @@ def build_updates(
     return grouped
 
 
-def _uuid(value: str | None) -> UUID | None:
-    return UUID(value) if value is not None else None
-
-
 def build_split_recreations(
     txns_by_plan: dict[str, list[Transaction]], today: date
 ) -> dict[str, list[tuple[str, NewTransaction]]]:
@@ -250,6 +246,10 @@ def build_split_recreations(
                 )
             )
     return grouped
+
+
+def _uuid(value: str | None) -> UUID | None:
+    return UUID(value) if value is not None else None
 
 
 async def fetch_pending_transaction(

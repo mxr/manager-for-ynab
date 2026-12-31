@@ -27,6 +27,32 @@ _DELETE_PAYEES_HELP = (
 )
 
 
+def main(argv: Sequence[str] = ()) -> int:
+    return asyncio.run(async_main(argv))
+
+
+async def async_main(argv: Sequence[str] = ()) -> int:
+    argv = argv or sys.argv[1:]
+    if not argv:
+        build_parser().print_help()
+        return 0
+    commands = {
+        "reconciler": run_reconciler,
+        "pending-transaction": run_pending_transaction,
+        "auto-approve": run_auto_approve,
+        "add-transaction": run_add_transaction,
+        "sankey": run_sankey,
+        "zero-out": run_zero_out,
+        "delete-payees": run_delete_payees,
+    }
+    if command := commands.get(argv[0]):
+        return await command(argv[1:])
+
+    parser = build_parser()
+    parser.parse_args(argv)
+    raise AssertionError("subcommand parser should have exited")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="manager-for-ynab")
     parser.add_argument(
@@ -80,29 +106,3 @@ def build_parser() -> argparse.ArgumentParser:
     )
     delete_payees_parser.set_defaults(func=run_delete_payees)
     return parser
-
-
-def main(argv: Sequence[str] = ()) -> int:
-    return asyncio.run(async_main(argv))
-
-
-async def async_main(argv: Sequence[str] = ()) -> int:
-    argv = argv or sys.argv[1:]
-    if not argv:
-        build_parser().print_help()
-        return 0
-    commands = {
-        "reconciler": run_reconciler,
-        "pending-transaction": run_pending_transaction,
-        "auto-approve": run_auto_approve,
-        "add-transaction": run_add_transaction,
-        "sankey": run_sankey,
-        "zero-out": run_zero_out,
-        "delete-payees": run_delete_payees,
-    }
-    if command := commands.get(argv[0]):
-        return await command(argv[1:])
-
-    parser = build_parser()
-    parser.parse_args(argv)
-    raise AssertionError("subcommand parser should have exited")

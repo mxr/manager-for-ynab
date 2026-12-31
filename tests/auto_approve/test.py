@@ -113,6 +113,76 @@ async def test_auto_approve_requires_token(db):
     assert "Must set YNAB access token" in str(excinfo.value)
 
 
+@patch("manager_for_ynab.auto_approve.TransactionsApi", unexpected_transactions_api)
+@patch("manager_for_ynab.auto_approve.sync")
+@pytest.mark.asyncio
+async def test_auto_approve_uses_token_override(sync, db):
+    result = await auto_approve(
+        db=db,
+        full_refresh=False,
+        for_real=False,
+        token_override="override-token",
+        quiet=True,
+    )
+
+    sync.assert_called_once_with("override-token", db, False, quiet=True)
+    assert result == _expected_auto_approve_result(updated_count=0, cleared=0)
+
+
+@patch("manager_for_ynab.auto_approve.TransactionsApi", unexpected_transactions_api)
+@patch("manager_for_ynab.auto_approve.sync")
+@pytest.mark.asyncio
+async def test_auto_approve_quiet_suppresses_refresh_logs(sync, db, capsys):
+    result = await auto_approve(
+        db=db,
+        full_refresh=False,
+        for_real=False,
+        token_override=None,
+        quiet=True,
+    )
+
+    out, _ = capsys.readouterr()
+    sync.assert_called_once_with("token", db, False, quiet=True)
+    assert out == ""
+    assert result == _expected_auto_approve_result(updated_count=0, cleared=0)
+
+
+@patch("manager_for_ynab.auto_approve.sync")
+@pytest.mark.asyncio
+async def test_auto_approve_for_real_returns_updated_count(
+    sync, transactions_api, ynab_api_client, ynab_configuration, db
+):
+    updates: list[tuple[str, Any]] = []
+    transactions_api.update_transactions.side_effect = lambda plan_id, wrapper: (
+        updates.append((plan_id, wrapper))
+    )
+
+    result = await auto_approve(
+        db=db,
+        full_refresh=False,
+        for_real=True,
+        token_override=None,
+        quiet=True,
+    )
+
+    ynab_configuration.assert_called_once_with(access_token="token")
+    ynab_api_client.assert_called_once_with(ynab_configuration.return_value)
+    sync.assert_called_once_with("token", db, False, quiet=True)
+    assert [plan_id for plan_id, _ in updates] == ["plan-1", "plan-2"]
+    assert [txn.id for txn in updates[0][1].transactions] == [
+        "pair-a-1",
+        "unmatched",
+    ]
+    assert [txn.id for txn in updates[1][1].transactions] == ["pair-b-2"]
+    assert transactions_api.delete_transaction.call_args_list == [
+        call("plan-1", "pair-a-2"),
+        call("plan-2", "pair-b-1"),
+        call("plan-3", "pair-c-1"),
+        call("plan-3", "pair-c-2"),
+    ]
+    assert result == _expected_auto_approve_result(updated_count=7, cleared=2)
+
+
 def _expected_auto_approve_result(
     updated_count: int, cleared: int
 ) -> AutoApproveResult:
@@ -189,76 +259,6 @@ def _expected_auto_approve_result(
         updated_count=updated_count,
         cleared=cleared,
     )
-
-
-@patch("manager_for_ynab.auto_approve.TransactionsApi", unexpected_transactions_api)
-@patch("manager_for_ynab.auto_approve.sync")
-@pytest.mark.asyncio
-async def test_auto_approve_uses_token_override(sync, db):
-    result = await auto_approve(
-        db=db,
-        full_refresh=False,
-        for_real=False,
-        token_override="override-token",
-        quiet=True,
-    )
-
-    sync.assert_called_once_with("override-token", db, False, quiet=True)
-    assert result == _expected_auto_approve_result(updated_count=0, cleared=0)
-
-
-@patch("manager_for_ynab.auto_approve.TransactionsApi", unexpected_transactions_api)
-@patch("manager_for_ynab.auto_approve.sync")
-@pytest.mark.asyncio
-async def test_auto_approve_quiet_suppresses_refresh_logs(sync, db, capsys):
-    result = await auto_approve(
-        db=db,
-        full_refresh=False,
-        for_real=False,
-        token_override=None,
-        quiet=True,
-    )
-
-    out, _ = capsys.readouterr()
-    sync.assert_called_once_with("token", db, False, quiet=True)
-    assert out == ""
-    assert result == _expected_auto_approve_result(updated_count=0, cleared=0)
-
-
-@patch("manager_for_ynab.auto_approve.sync")
-@pytest.mark.asyncio
-async def test_auto_approve_for_real_returns_updated_count(
-    sync, transactions_api, ynab_api_client, ynab_configuration, db
-):
-    updates: list[tuple[str, Any]] = []
-    transactions_api.update_transactions.side_effect = lambda plan_id, wrapper: (
-        updates.append((plan_id, wrapper))
-    )
-
-    result = await auto_approve(
-        db=db,
-        full_refresh=False,
-        for_real=True,
-        token_override=None,
-        quiet=True,
-    )
-
-    ynab_configuration.assert_called_once_with(access_token="token")
-    ynab_api_client.assert_called_once_with(ynab_configuration.return_value)
-    sync.assert_called_once_with("token", db, False, quiet=True)
-    assert [plan_id for plan_id, _ in updates] == ["plan-1", "plan-2"]
-    assert [txn.id for txn in updates[0][1].transactions] == [
-        "pair-a-1",
-        "unmatched",
-    ]
-    assert [txn.id for txn in updates[1][1].transactions] == ["pair-b-2"]
-    assert transactions_api.delete_transaction.call_args_list == [
-        call("plan-1", "pair-a-2"),
-        call("plan-2", "pair-b-1"),
-        call("plan-3", "pair-c-1"),
-        call("plan-3", "pair-c-2"),
-    ]
-    assert result == _expected_auto_approve_result(updated_count=7, cleared=2)
 
 
 @patch("manager_for_ynab.auto_approve.TransactionsApi", unexpected_transactions_api)
